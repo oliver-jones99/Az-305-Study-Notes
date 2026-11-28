@@ -104,6 +104,29 @@ Each alert type watches a different source of data. Picking the right one is the
 #### -Recommend a solution for authorizing access to on-premises resources
 
 #### -Recommend a solution to manage secrets, certificates, and keys
+ 
+| Option | What it is | When to choose it | Rough cost |
+|---|---|---|---|
+| Key Vault Standard | Multi-tenant vault; keys protected by software | Most apps: secrets, certs, software keys | Pennies per 10k operations |
+| Key Vault Premium | Same vault, HSM-backed keys available | "HSM-protected" keys, shared service acceptable | ~$1 per HSM key/month + operations |
+| Managed HSM | Single-tenant HSM pool you control (FIPS 140-3 L3) | "Single-tenant" / "full control" + Azure CMK integration | ~$3/hour |
+| Azure Cloud HSM (replacing Dedicated HSM) | Dedicated HSM you administer directly | Lift-and-shift apps needing direct HSM access (PKCS#11) | £££ |
+ 
+Access model: Azure RBAC (recommended) vs legacy access policies (vault-wide only, can't scope to one secret).
+ 
+**Cost**
+Pennies for operations. Scheduled key rotation and certificate renewal may carry small per-event charges (roughly $1 per rotation, ~$3 per renewal; check current pricing). Test ACI: pennies, deleted the same day.
+ 
+**Which role for which job**
+- Read a password, connection string, or a cert with its private key → **Key Vault Secrets User**
+- Encrypt with a key without ever seeing it (customer-managed keys) → **Key Vault Crypto Service Encryption User**
+**Standard vs Premium vs Managed HSM**
+- **Standard** vault: keys are protected by software. They're still encrypted and secure, but no dedicated hardware is involved.
+- **Premium**: keys live inside Microsoft's HSMs, which are shared between customers.
+- **Managed HSM**: an HSM pool that only you use.
+ 
+
+
 
 ## Design governance
 
