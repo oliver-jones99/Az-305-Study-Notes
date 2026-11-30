@@ -99,6 +99,70 @@ Each alert type watches a different source of data. Picking the right one is the
 
 #### -Recommend an identity management solution
 
+### Source of authority
+| Model | How it works | Choose it when | Watch out |
+|---|---|---|---|
+| Cloud-only | Users created and managed in Entra ID | No on-prem AD, small or new org | Entra is the only source |
+| Synced (Entra Cloud Sync / Entra Connect Sync) | AD DS is the source, mirrored to Entra | On-prem AD stays | Synced attributes are read-only in Entra — edit them in AD |
+| HR-driven (inbound) provisioning | HR system creates, updates and disables users | Joiner/mover/leaver must be automatic | HR becomes the source of truth for attributes; provisions to AD via the provisioning agent when AD is kept, or straight to Entra if cloud-only |
+ 
+- Cloud Sync: lightweight agents, supports disconnected forests; Microsoft steers new deployments to it where it has the features you need.
+- Writeback: password writeback (P1, makes SSPR work for synced users), group provisioning to AD, device writeback (Connect Sync).
+- Trap: "users reset passwords in the cloud but can't use them on-prem" → password writeback isn't enabled.
+### Groups
+| Type | Notes |
+|---|---|
+| Assigned | Membership managed manually |
+| Dynamic user / device | Membership by attribute rule; needs P1 for members in scope |
+| Role-assignable | Can be assigned Entra admin roles; **can't be dynamic** |
+| Security vs Microsoft 365 | Security for access and licences; M365 for collaboration (mailbox, Teams, SharePoint) |
+ 
+- Example rule: `(user.department -eq "Finance") -and (user.userType -eq "Member")`
+- Exclude guests in department rules, or guests with a matching attribute join the group.
+- Dynamic membership isn't instant — processing can take minutes or longer.
+- Group-based licensing: licences follow group membership.
+- Whoever can edit an attribute controls access, so the attribute source must be trusted.
+### Administrative units
+- Delegate admin roles (e.g. Helpdesk Administrator, User Administrator) over a subset of users, groups or devices — e.g. a branch, school or department.
+- Membership can be assigned or dynamic (P1).
+- Scoped admins can't manage users who hold admin roles.
+- Restricted management AUs: protect objects from tenant-level admins too.
+- Trap: AUs delegate **admin**, not access to resources — use groups and RBAC for that.
+### External identities
+| Option | Use it for |
+|---|---|
+| B2B collaboration | Partners sign in with their own identity (Entra, Microsoft account, Google, email OTP); appear as guests |
+| B2B direct connect | Teams shared channels with another Entra org; no guest object created |
+| Cross-tenant synchronisation | Multiple tenants in the **same** organisation; users provisioned as members, removed when they leave |
+| Entra External ID for customers | Consumer/customer sign-up for your apps |
+ 
+- Cross-tenant access settings control inbound/outbound B2B and trust of the partner's MFA and device claims.
+- Guest UPN format: `user_domain.com#EXT#@yourtenant.onmicrosoft.com`
+- B2B billing: monthly active users; first 50,000 MAU free.
+- Grant partners access via access packages with expiry and access reviews, not standing group membership.
+- Trap: don't create accounts for partners — invite them.
+### Joiner / mover / leaver
+- Joiner: HR provisioning sets attributes → dynamic groups grant access and licences.
+- Mover: attribute change moves the user between groups automatically.
+- Leaver: HR disables the account; for an urgent leaver, disable and **revoke sessions** — continuous access evaluation cuts supporting apps off quickly.
+- Lifecycle workflows (Entra ID Governance): pre-hire tasks (e.g. Temporary Access Pass), leaver clean-up.
+- SCIM app provisioning pushes users into SaaS apps; it doesn't provision Entra itself.
+### Licensing
+| Feature | Licence |
+|---|---|
+| Dynamic groups, administrative units, group-based licensing, HR provisioning, password writeback | P1 |
+| PIM, ID Protection, access reviews, entitlement management | P2 (or Entra ID Governance) |
+| B2B guests | MAU billing, first 50k free |
+ 
+- Licensed per user who benefits, not per tenant. P1 is in M365 Business Premium/E3; P2 in E5.
+- "Minimise cost" → license P2 only for users who need it (e.g. admins using PIM).
+### Exam traps
+- Role-assignable groups can't be dynamic.
+- Partner organisation → B2B; same organisation, multiple tenants → cross-tenant sync.
+- Synced users: change attributes on-prem, not in the Entra portal.
+- AUs delegate admin; groups and RBAC grant access.
+- Dynamic membership has a delay — not suitable for "remove access immediately".
+
 #### -Recommend a solution for authorizing access to Azure resources
 
 #### -Recommend a solution for authorizing access to on-premises resources
