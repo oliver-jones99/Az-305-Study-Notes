@@ -165,6 +165,108 @@ Each alert type watches a different source of data. Picking the right one is the
 
 #### -Recommend a solution for authorizing access to Azure resources
 
+##### Azure RBAC basics
+- A **role assignment** = security principal (user, group, service principal, managed identity) + role definition + scope.
+- **Scope hierarchy:** management group → subscription → resource group → resource. Assignments inherit downwards.
+- RBAC is **additive**: permissions from all assignments combine. There is no "deny" role.
+- Assign to **groups**, at the **highest sensible scope**, with **built-in roles first**.
+- Limit: 4,000 role assignments per subscription, so groups keep you well under it.
+- Role changes can take up to ~10 minutes to apply.
+
+##### Control plane vs data plane
+| | Control plane | Data plane |
+|---|---|---|
+| What | Managing the resource | The data inside it |
+| Endpoint | Azure Resource Manager (`management.azure.com`) | The service itself (e.g. `<account>.blob.core.windows.net`) |
+| Role field | `Actions` / `NotActions` | `DataActions` / `NotDataActions` |
+| Examples | Create a VM, start it, change settings, list keys | Read a blob, read a Key Vault secret, sign in to a VM with Entra |
+
+- Owner/Contributor/Reader have **no DataActions**, so they can't read blobs or secrets with Entra auth.
+- Owner *can* call `listKeys` (a control-plane action), and the account key gives full data access. Disable shared key access to close this.
+- Entra sign-in to a VM is a **DataAction** (Virtual Machine User Login / Administrator Login).
+
+##### Key built-in roles
+| Role | Can do | Note |
+|---|---|---|
+| Owner | Everything, including assigning roles | No data access |
+| Contributor | Manage everything except access | Can't assign roles |
+| Reader | View only | Can't list keys |
+| User Access Administrator | Manage role assignments | Can assign *any* role, including Owner |
+| Role Based Access Control Administrator | Manage role assignments | Can be **constrained with conditions** to specific roles/principals |
+| Storage Blob Data Reader / Contributor / Owner | Blob data access | Data roles |
+| Key Vault Secrets User / Officer | Read / manage secrets | Data roles |
+| Virtual Machine Contributor | Manage VMs | No sign-in to the VM, no access to the VNet/storage account itself |
+
+##### Custom roles
+- Use one when no built-in role fits least privilege.
+- JSON fields: `Actions`, `NotActions`, `DataActions`, `NotDataActions`, `AssignableScopes`.
+- `NotActions` **isn't a deny**: it subtracts from that role only. Another role can still grant the action.
+- `AssignableScopes` limits where the role can be assigned (management group, subscription, resource group).
+- Limit: 5,000 custom roles per tenant.
+- Trade-off: you maintain it yourself; built-in roles update when Microsoft adds actions.
+- Create by: cloning a built-in role, starting from scratch, or from JSON (portal, PowerShell, CLI, Bicep/Terraform).
+
+##### ABAC (attribute-based access control)
+- A **condition** added to a role assignment: "allow this role, but only when attributes match".
+- Attributes: resource (container name, blob path, **blob index tags**), request, principal (Entra custom security attributes), environment (private endpoint / network).
+- Supported on **Azure Storage data actions** (blobs, queues) and on **role assignment delegation**. Not VMs or general control-plane actions.
+- Why: finer than scope allows (scope can't go below a container) and fewer assignments.
+- **Gotcha:** a condition only restricts the actions you select. Select *Read a blob* only and **listing** (`Blob.List` sub-operation) is still allowed everywhere.
+
+##### Delegating role assignment safely
+- Need: "let someone assign roles, but only certain ones".
+- Answer: **Role Based Access Control Administrator + condition** (constrain roles and/or principal types/groups).
+- Not User Access Administrator (assigns anything); not a custom role with `roleAssignments/write` (also assigns anything).
+
+##### Privileged Identity Management (PIM)
+- **Eligible** = can activate when needed. **Active** = has it now (permanent or time-bound).
+- Activation settings: maximum duration, require MFA, justification, ticket info, **approval** (named approvers).
+- Assignment settings: eligible/active assignments can have **start and expiry dates** (e.g. contract end).
+- Covers **Azure resource roles**, **Entra roles** and **PIM for Groups** (just-in-time group membership/ownership).
+- Audit history of requests, approvals and activations; access reviews of role holders (#12).
+- Approval notifications are **email only**, so approvers need a monitored mailbox.
+- Licensing: **Entra ID P2** or **Entra ID Governance** for users who benefit.
+- Keywords: *just-in-time*, *time-bound*, *approval*, *no standing access* → PIM.
+
+##### Other controls (not RBAC)
+| Control | Purpose | Key facts |
+|---|---|---|
+| Resource lock: **CanNotDelete** | Stop deletion | Applies to everyone, Owners included; inherited by child resources; Owner can remove it (`Microsoft.Authorization/locks/*`) |
+| Resource lock: **ReadOnly** | Stop any change | Can break things: e.g. blocks `listKeys` (a POST), scaling, adding a VM disk |
+| **Deny assignment** | Block actions regardless of roles | Can't create directly. Created by **deployment stacks (deny settings)** and managed applications |
+| **Azure Policy** | Control *what* can be deployed/configured | Doesn't control *who*; complements RBAC |
+| **Entra roles** | Manage the tenant (users, groups, apps) | Separate system from Azure RBAC. Global Admin has no Azure access by default (can elevate to User Access Administrator at root) |
+
+##### External and MSP access
+| Option | When | Notes |
+|---|---|---|
+| **B2B guests** + Azure roles | Partners working in your tenant | Invite, don't create accounts; govern with access reviews |
+| **Azure Lighthouse** | MSP managing many customers from its own tenant | No guest accounts; **built-in roles only** (no custom roles, no Owner); supports **eligible authorisations** (PIM), with P2 needed in the **MSP's** tenant |
+| Cross-tenant sync | Multiple tenants in the *same* organisation | Not for partners |
+
+##### Workload access
+- Apps and services use **managed identities** with Azure roles, not secrets.
+- User-assigned when several resources share an identity or it must exist first; system-assigned is tied to the resource's lifecycle.
+- External systems (e.g. GitHub Actions) → **workload identity federation**.
+
+##### Licensing
+| Feature | Licence |
+|---|---|
+| Azure RBAC, custom roles, ABAC conditions, locks | Free |
+| PIM, access reviews | Entra ID P2 or Entra ID Governance |
+| Entra custom security attributes (for ABAC on principal attributes) | Free to define; the assigner needs the right Entra role |
+
+##### Exam gotchas
+- Owner/Contributor can't read data with Entra auth → assign a data role.
+- Least privilege for blob reading → **Storage Blob Data Reader** at the **container** scope.
+- Delegate role assignment but restrict which roles → **RBAC Administrator with conditions**.
+- "Prevent accidental deletion" → **CanNotDelete lock**; "even admins can't override" → deployment stack deny settings.
+- `NotActions` isn't a deny.
+- Dynamic groups *can* hold Azure roles; **role-assignable groups** (for Entra roles) can't be dynamic.
+- Global Administrator ≠ Azure access.
+- MSP across many customers → **Lighthouse**.
+- A user with only data roles signs in with `az login --allow-no-subscriptions` and uses `--auth-mode login`.
+
 #### -Recommend a solution for authorizing access to on-premises resources
 
 #### -Recommend a solution to manage secrets, certificates, and keys
