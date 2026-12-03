@@ -97,6 +97,97 @@ Each alert type watches a different source of data. Picking the right one is the
 
 #### -Recommend an authentication solution
 
+##### Authentication methods (weakest → strongest)
+| Method | Type | Phishing-resistant | Notes |
+|---|---|---|---|
+| Password only | Single factor | No | Never enough on its own |
+| SMS / voice call | MFA | No | Weakest MFA; SIM swap risk |
+| Email OTP | MFA (B2B guests / SSPR) | No | Mainly for external users |
+| Software/hardware OATH tokens | MFA | No | Codes can be phished |
+| Microsoft Authenticator (push + number matching) | MFA / passwordless phone sign-in | No | Number matching on by default; still open to MFA fatigue / AiTM |
+| Passkeys (FIDO2) – synced or device-bound | Passwordless | **Yes** | Bound to the real sign-in origin |
+| Windows Hello for Business | Passwordless | **Yes** | Key in TPM, PIN/biometric unlocks it; corporate Windows devices |
+| Certificate-based auth (CBA) | Passwordless | **Yes** | Smart cards / PIV; needs PKI |
+| Temporary Access Pass (TAP) | Time-limited passcode | — | Onboard passwordless or recover a lost device without a password |
+
+- **System-preferred MFA** prompts for the strongest method a user has registered.
+- **How a passkey / WHfB works:** key pair created on the device; the private key stays in the TPM/authenticator, Entra stores the public key; sign-in = device signs a challenge. The PIN never leaves the device; the TPM blocks brute force (anti-hammering).
+- **Passkey profiles / attestation:**
+  - *Enforce attestation* = the authenticator must prove its make/model (AAGUID) with a manufacturer-signed statement → only genuine **device-bound** keys. Synced passkeys (password managers, iCloud, Google) are rejected.
+  - *Target specific AAGUIDs* = allow/block particular key models (only meaningful with attestation).
+  - Profiles let you apply strict rules to admins and relaxed ones to everyone else.
+- One passkey per account per authenticator; register **several devices/keys** per user for resilience.
+
+##### Enforcing MFA
+| Option | Licence | Choose when | Limits |
+|---|---|---|---|
+| Security defaults | Free | Small tenant, no P1, want a baseline | All-or-nothing, no exclusions; **can't be used alongside CA** |
+| Per-user MFA | Free (legacy) | Avoid | No conditions; being retired in favour of CA |
+| Conditional Access | **P1** | Any conditions, exclusions or targeting | Needs design and testing |
+| Risk-based CA (sign-in / user risk) | **P2** (ID Protection) | Respond to leaked credentials, impossible travel, etc. | P2 cost |
+
+- **CA building blocks:** assignments (users/groups/roles, workload identities) + target resources + conditions (location, platform, client app, device filter, risk) → grant (MFA, **authentication strength**, compliant/hybrid-joined device, terms of use) or session controls (sign-in frequency, app-enforced restrictions).
+- **Target types:** cloud apps · **user actions** (register security info, register/join devices) · **authentication context** (step-up inside an app, e.g. a sensitive SharePoint site or PIM activation).
+- **Authentication strengths:** require a class of method (built-in MFA, Passwordless MFA, **Phishing-resistant MFA**, or custom).
+- **Rollout:** report-only first → **What If** tool + sign-in logs (Report-only tab) + CA insights workbook → then On. Report-only catches lockouts *and* silent gaps (under-scoped policies).
+- **Microsoft mandatory MFA** is now enforced for Azure admin portals (Azure portal, Entra admin centre, Intune, then CLI/PowerShell/IaC) regardless of CA exclusions.
+
+##### Break-glass (emergency access) accounts
+- At least two; **cloud-only** (ideally `.onmicrosoft.com`), never synced from AD.
+- **Permanent active** Global Administrator (not PIM-eligible).
+- Excluded from **all** CA policies via a dedicated exclusion group.
+- **Phishing-resistant MFA** that doesn't depend on one person/phone: FIDO2 keys stored separately, or CBA.
+- Long password stored securely; **alert on every sign-in** (log search alert on SigninLogs).
+- Why cloud-only: must work when on-prem is down, and an on-prem AD compromise mustn't give control of it. Same reason all privileged Entra roles should use cloud-only accounts.
+
+##### Hybrid sign-in
+| Method | How | Choose when | Downsides |
+|---|---|---|---|
+| **Password hash sync (PHS)** | Hash of the password hash synced to Entra; Entra validates | **Default.** Least infrastructure, survives on-prem outage, enables **leaked-credential detection** | Account state changes (disable/lockout) only apply at the next sync, unless that's added |
+| Pass-through auth (PTA) | Lightweight agents validate the password against on-prem AD | Requirement that passwords are validated on-prem / on-prem policies (logon hours) enforced instantly | Sign-in depends on on-prem agents and DCs; need ≥3 agents for HA |
+| Federation (AD FS / third-party IdP) | Entra redirects to the on-prem IdP | Existing smart-card / third-party MFA / claims requirements that only AD FS meets | Most infrastructure, single point of failure, Microsoft recommends migrating off |
+
+- Seamless SSO works with PHS or PTA (domain-joined devices on the corporate network). PHS can be enabled alongside PTA/federation as a backup.
+
+##### Workload (non-human) identities
+| Option | Credentials | Runs where | Choose when |
+|---|---|---|---|
+| **System-assigned managed identity** | Azure-managed, invisible | Azure resource (or Arc server) | One resource, own permissions; lifecycle tied to the resource (deleted with it) |
+| **User-assigned managed identity** | Azure-managed | Azure resources (shareable) | Many resources share access; identity + roles must exist **before** the resource; resources often rebuilt |
+| Service principal + **certificate** | Private key in the local cert store (non-exportable), public key on the app registration | Anywhere | Unattended workloads outside Azure with no federation option |
+| Service principal + client secret | String secret | Anywhere | Avoid; leaks, expires |
+| **Workload identity federation** | None stored; trusts an external OIDC token (GitHub, GitLab, Kubernetes, other clouds) | Outside Azure | CI/CD pipelines and external platforms; can be configured on an app registration **or a user-assigned MI** |
+
+- A managed identity **is** a service principal that Azure manages.
+- **Object (principal) ID** → used in RBAC role assignments. **Client ID** → used by code to pick which identity to get a token as (e.g. `AZURE_CLIENT_ID` when a resource has several UAMIs).
+- Deleting a resource with a system-assigned MI leaves **orphaned role assignments** ("Identity not found / Unknown"). Clean them up.
+- **Delegated vs app-only permissions:** delegated = the app acts *as the signed-in user* (interactive scripts, `Connect-MgGraph` with a login); app-only = the app acts as itself (unattended jobs), needs its own identity.
+- Rule of thumb: **in Azure → managed identity; outside Azure → federation; otherwise a certificate; secrets last.**
+
+##### External users
+| Need | Answer |
+|---|---|
+| Partners sign in with their own work accounts | **B2B collaboration** (guests) |
+| Trust a partner tenant's MFA / compliant-device claims, control inbound/outbound B2B | **Cross-tenant access settings** (works *with* B2B) |
+| Seamless access to shared Teams channels across orgs | B2B direct connect |
+| Sync users between tenants in the **same** organisation (mergers, multi-tenant orgs) | Cross-tenant synchronisation |
+| Public customers sign up to your app | **External ID for customers** (Azure AD B2C is legacy for new builds) |
+| Time-limited / reviewed guest access | Access packages + access reviews (identity governance, P2) |
+
+##### Exam gotchas
+- "No exceptions possible / free baseline" → security defaults. Any exclusion or condition → **Conditional Access** (P1). Risk → **P2**.
+- "Except from the office IP range" → CA + **named location**.
+- "Admins must use phishing-resistant MFA" → CA with **authentication strength: Phishing-resistant MFA** (not disabling methods, not per-user MFA).
+- "New starters go passwordless on day one" → **Temporary Access Pass**.
+- "Users approving fake push prompts" (MFA fatigue) → number matching + move to passkeys / phishing-resistant MFA; reset the password, since a push usually means the password is known (or passwordless phone sign-in lets anyone with the username trigger a prompt).
+- **PHS** = resilient to on-prem outage + leaked-credential detection + least infrastructure. Pick PTA only if validation **must** happen on-prem; federation only for a hard requirement (smart cards, third-party MFA). *(Got this wrong — chose AD FS.)*
+- Identity must exist **before** the resource, or is shared by many resources → **user-assigned MI**.
+- Pipeline / GitHub deploying to Azure without secrets → **workload identity federation** (OIDC).
+- Synced passkeys rejected → **attestation enforced**.
+- Break-glass: cloud-only, permanent active GA, excluded from CA, phishing-resistant MFA, sign-in alert. Never PIM-eligible.
+- Partners with their own credentials → **B2B**; skip duplicate MFA → **cross-tenant access settings (inbound trust)**. Cross-tenant **sync** is for the *same* organisation. *(Got this half right — picked only cross-tenant settings; "which two" needed B2B as well.)*
+- Report-only + What If before enabling CA; watch for the portal auto-excluding the signed-in admin.
+
 #### -Recommend an identity management solution
 
 ### Source of authority
