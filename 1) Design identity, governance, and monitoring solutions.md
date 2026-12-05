@@ -511,3 +511,95 @@ Start from the requirements: who pays, who owns it, what automation needs. Keep 
 
 
 #### -Recommend a solution for identity governance
+
+##### What identity governance covers
+- Making sure the **right people have the right access for the right time**, and proving it.
+- Main tools: **Entitlement management** (access packages), **Access reviews**, **PIM** (privileged access), **Lifecycle workflows** (joiner/mover/leaver), **Terms of use**.
+- Covers employees, guests (B2B) and privileged roles.
+
+##### Licensing
+| Feature | Licence |
+|---|---|
+| Dynamic groups | Entra ID P1 |
+| Access reviews, entitlement management (core), PIM | Entra ID P2 (or Entra ID Governance) |
+| Lifecycle workflows, on-behalf-of requests, catalog reviews, other advanced governance features | Entra ID Governance add-on |
+| Guest users | Billed by monthly active users (MAU) under External ID |
+
+##### Entitlement management
+- **Catalog**: container of resources (groups/Teams, apps, SharePoint sites, some Entra roles). Can be delegated to catalog owners (e.g. a department).
+- **Access package**: a bundle of resource roles that users **request**. Holds one or more **policies**:
+  - **Who can request**: specific users/groups, all members, all members incl. guests, or **connected organisations** (external).
+  - **Approval**: single- or multi-stage; approver = manager, sponsor, specific users; fallback approver; justification.
+  - **Lifecycle**: expiry (date, number of days, never), extensions, built-in access reviews of the assignments.
+  - Requestor questions, custom extensions (Logic Apps).
+- Users request via **My Access** (myaccess.microsoft.com). External users need the **tenant-specific link** (`myaccess.microsoft.com/@tenant`).
+- **Connected organisations**: partner tenants/domains whose users can request a package. The **guest account is created automatically** on approval.
+- **External user lifecycle settings**: when a guest has no assignments left, **block sign-in**, then **delete** after X days.
+- One package can have **several policies** (e.g. internal: no expiry + quarterly review; external: connected org + approval + 90 days).
+- Resource groups must be **assigned** membership. **Dynamic groups can't be managed** by entitlement management.
+
+##### Access packages vs dynamic groups vs others
+| Need | Use |
+|---|---|
+| Access everyone in a role gets automatically (birthright) | Dynamic group (P1) |
+| Access some people request, with approval and/or expiry | Access package |
+| Temporary elevation to a privileged role or group | PIM (roles, or PIM for Groups) |
+| Periodic "does this person still need it?" check | Access review |
+| Automate joiner/mover/leaver tasks (e.g. pre-hire TAP, disable on leave date) | Lifecycle workflows |
+| Users must accept terms before access | Terms of use (Conditional Access) |
+| Delegate admin of a subset of users | Administrative units (not governance) |
+
+##### Access reviews
+- **Can review**: group/Team memberships, app assignments, access package assignments, Entra roles and Azure resource roles (via PIM), guests across all groups/Teams.
+- **Templates (new portal)**: Resource review (one resource type, the classic review) vs Catalog review (everything a user has in a catalog; newer, may need Governance licence).
+- **Scope**: all users, guests only, inactive users (no sign-in for X days).
+- **Reviewers**:
+
+| Reviewer | Best for | Weakness |
+|---|---|---|
+| Group/resource owner | "Should they be in my resource?" | May not know about role changes |
+| Manager | "Do they still need it for their job?" | Doesn't know what the resource grants |
+| Self-review | Large, low-risk populations | People rarely remove themselves |
+| Selected users (e.g. security team) | Compliance-driven reviews | Bottleneck at scale |
+| Multi-stage | High-risk access (e.g. manager then owner) | Slower |
+
+- **Fallback reviewer** when a user has no manager or the group has no owner.
+- **Recurrence**: one-time, weekly, monthly, quarterly, semi-annual, annual; duration in days.
+- **Decision helpers**: recommendations based on sign-in activity (and user-to-group affiliation). They only look at activity, not role changes.
+- **Upon completion**: auto-apply results (removes denied users). If auto-apply is off, apply manually from the review. Manual Apply is greyed out when auto-apply is on.
+- **If reviewers don't respond**:
+
+| Option | Effect | Use when |
+|---|---|---|
+| No change | Everyone keeps access | Critical access where an outage is worse than stale access |
+| Remove access | Unreviewed users lose access | Guests, high-risk access |
+| Approve access | Everyone confirmed | Rarely sensible; defeats the review |
+| Take recommendations | Removes only inactive users | A balance between the two |
+
+- Results and audit logs show **who decided what and why**: audit evidence.
+- Don't run a separate group access review on a group managed by an access package. Review the **package's assignments** instead, or the two will conflict.
+
+##### PIM as a governance control
+- **Eligible vs active** assignments; just-in-time activation.
+- **Role settings**: maximum activation duration, require MFA / authentication context on activation, justification, ticket info, **approval**, assignment expiry (turn off permanent eligible/active), notifications.
+- **Access reviews of eligible assignments** re-confirm who can elevate.
+- Works for Entra roles, Azure resource roles and **PIM for Groups**.
+
+##### Other governance pieces
+- **Lifecycle workflows**: JML automation driven by HR attributes (employeeHireDate, employeeLeaveDateTime); needs Entra ID Governance.
+- **Terms of use**: require acceptance (e.g. guests) via Conditional Access.
+- **Inactive guests**: find them with access reviews scoped to inactive users, or sign-in activity reports.
+- **Cross-tenant synchronisation**: for tenants within the **same organisation** (e.g. after a merger), not for partners.
+
+##### Exam gotchas
+- "Users **request** access", "approval", "expires", "partners request access" → **access package** (entitlement management).
+- "Automatically based on department/job title" → **dynamic group**.
+- "Periodically confirm users still need access", "remove stale guests" → **recurring access review** with auto-apply + remove if no response.
+- "Confirm who should still be **able** to elevate" → access review of **PIM eligible** assignments (not PIM activation settings).
+- "No standing admin, time-limited, approved elevation" → **PIM** (eligible + approval + max duration + MFA on activation).
+- External firm, minimal admin, guests removed at the end → **connected organisation + access package with expiry + external user lifecycle settings** (block sign-in then delete). Don't invite them manually.
+- Dynamic groups can't be access package resources.
+- Access packages and access reviews need **P2** (or Governance); lifecycle workflows and on-behalf-of requests need **Entra ID Governance**.
+- Cross-tenant sync = same organisation, not partners. B2B guests use their own credentials.
+- Guests and personal accounts use the tenant-specific My Access URL.
+- Decision helpers only consider sign-in activity, so a human still has to catch role changes.
