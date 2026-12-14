@@ -360,6 +360,104 @@ Each alert type watches a different source of data. Picking the right one is the
 
 #### -Recommend a solution for authorizing access to on-premises resources
 
+##### Hybrid identity: getting on-prem identities into Entra
+
+| | Entra Cloud Sync | Entra Connect Sync |
+|---|---|---|
+| On-prem footprint | Lightweight provisioning agent; config lives in the cloud | Full sync engine + SQL DB on a server |
+| High availability | Multiple agents, all active | One active server + **staging server** (manual failover) |
+| Disconnected forests (mergers/acquisitions) | ✓ (agent per forest, outbound only) | ✗ needs line of sight to every forest |
+| Device sync / **Microsoft Entra hybrid join** | ✗ | ✓ |
+| Pass-through auth / federation | ✗ (**PHS only**) | ✓ |
+| Complex attribute flows, large directories, full writeback | Limited | ✓ |
+| Runs as | **gMSA** (`provAgentgMSA$`) + agent certificate in Entra | Persistent accounts: AD DS connector (`MSOL_xxx`), Entra connector (`Sync_xxx`), ADSync service account |
+| Microsoft direction | Preferred for new deployments | Still needed for the gaps above |
+
+- Both can run **side by side** (e.g. Connect Sync in the main forest, Cloud Sync for a disconnected acquired forest).
+- Cloud Sync install creds: Hybrid Identity Administrator (activate via PIM, not Global Admin) + Domain Admin to create the gMSA. Creds are used once at install, not stored. A pre-created custom gMSA avoids needing Domain Admin.
+- Scope the sync to staff OUs. Don't sync privileged on-prem accounts. Cloud admins should be **cloud-only accounts** (isolate privilege in both directions).
+- UPN suffix on-prem must match a **verified domain** in Entra, or users land as `@<tenant>.onmicrosoft.com`. The AD domain name (e.g. `ad.contoso.com`) doesn't need to match: add an alternative UPN suffix.
+- Cloud Sync interval: ~2 minutes. Accidental deletion protection threshold defaults to 500 objects.
+- Synced users' source of authority is on-prem AD: their attributes are read-only in Entra.
+- **Provision on demand** tests a single object (import → scope → match → action) without waiting for a cycle.
+
+##### Hybrid authentication methods
+
+| | Password hash sync (PHS) | Pass-through auth (PTA) | Federation (AD FS) |
+|---|---|---|---|
+| Password validated | In Entra (hash of the hash) | On-prem DC via agents | On-prem AD FS farm |
+| Survives on-prem outage | ✓ | ✗ | ✗ |
+| Leaked credential detection | ✓ | Only if PHS also enabled | Only if PHS also enabled |
+| On-prem policy enforced instantly (disabled account, logon hours) | No (sync delay) | ✓ | ✓ |
+| Infrastructure | None extra | 3+ agents recommended | AD FS + WAP servers + certs |
+| Choose when | **Default** | "Hashes must never leave on-prem" / instant on-prem policy | Smart cards, third-party MFA/IdP features Entra can't meet |
+
+- **Seamless SSO** gives silent sign-in on domain-joined PCs; works with PHS or PTA (not federation).
+- Best practice: enable PHS as a backup alongside PTA/federation, unless policy forbids hashes in the cloud.
+- PTA/"instant" caveat: PTA blocks new sign-ins immediately, but existing tokens/sessions can live up to ~1 hour. **Continuous Access Evaluation (CAE)** narrows the gap.
+
+##### Licensing that drives these designs
+
+| Plan | Audience | Entra ID level |
+|---|---|---|
+| M365 Business Basic/Standard | SMB, apps only | Free |
+| M365 Business Premium | SMB, **max 300 users** | **P1** (+ Intune, Defender for Business) |
+| M365 E3 | Enterprise | P1 |
+| M365 E5 | Enterprise | **P2** |
+
+- **P1**: Conditional Access, App Proxy, dynamic groups, SSPR writeback.
+- **P2**: risk-based CA (sign-in/user risk via ID Protection), PIM, access reviews.
+- CA works tenant-wide once one P1 licence exists, but **every user in scope must be licensed** (licensing terms, not enforcement).
+- Guests: External ID **MAU billing** (first 50,000 MAU free), not per-user P1.
+- **Security defaults vs Conditional Access are mutually exclusive tenant-wide.** Enabling CA means disabling security defaults; unlicensed users then need P1 (or legacy per-user MFA) to keep MFA.
+  - "Free, minimal effort, MFA for everyone" → security defaults.
+  - Exclusions, locations, per-app targeting → Conditional Access (P1).
+
+##### Access to on-prem apps
+
+| Option | What it is | Choose when | Licence/cost |
+|---|---|---|---|
+| **Entra Application Proxy** | Reverse proxy for **web apps** (+ RD Web), Entra pre-auth, outbound-only connectors | Publish internal web apps without VPN or inbound ports, with CA/MFA | Included in **P1** |
+| **Entra Private Access** | ZTNA for **any TCP/UDP** (SMB, RDP, SSH, non-web) via Global Secure Access client | Replace VPN for non-web apps | Extra licence (Private Access / **Entra Suite**) |
+| **VPN** (P2S/S2S) | Network-level access | Genuinely need full network access | Gateway costs; least zero-trust |
+| **Entra Domain Services** | Managed domain **in Azure** (LDAP/Kerberos/NTLM) | Apps **lifted to Azure** that still need domain services, without running DCs | ~£80–90/month+; not AD DS (no Domain Admin, no schema extensions) |
+| **Entra Kerberos / cloud Kerberos trust** | Entra issues Kerberos tickets | Passwordless (WHfB, FIDO2) to on-prem resources; Azure Files with hybrid identities | Included |
+| **Azure Arc** | Project on-prem servers into Azure | Apply Azure RBAC, Policy, monitoring to on-prem servers | Arc control plane free; add-ons paid |
+
+**App Proxy details**
+- **Connector** (now the "private network connector", shared with Private Access): Windows Server, outbound 80/443 only, needs line of sight to the app. Doesn't host the app.
+- **Connector groups**: Entra load-balances across connectors in a group. Run **2+ per group** for HA. Place connectors close to the app, ideally not on the app server.
+- App HA is separate: two connectors don't help if the single app server dies.
+- **Pre-authentication**: *Microsoft Entra ID* (CA/MFA apply) vs *Passthrough* (no Entra auth, so no MFA).
+- Default external URL `*.msappproxy.net`; custom domain needs verified domain + **CNAME** + uploaded **PFX certificate**.
+- Assignment required by default: unassigned users (even Global Admins) are denied.
+
+**SSO to the back-end app (via App Proxy)**
+
+| App auth type | SSO method |
+|---|---|
+| Integrated Windows Auth (Kerberos) | **Kerberos constrained delegation (KCD)**: connector must be domain-joined; delegate connector's computer account to the app's SPN |
+| Reads identity from HTTP headers | Header-based SSO |
+| SAML-capable | SAML SSO |
+| Forms-based login | Password-based SSO, or just pass the page through after pre-auth |
+
+##### Exam gotchas
+- "Disconnected forests / merger / no connectivity" → **Cloud Sync**.
+- "Hybrid join devices" or "PTA" or "federation" → **Connect Sync** (Cloud Sync can't). One requirement can silently force the sync tool; read every requirement before choosing.
+- Mixed requirements (hybrid join in forest A + disconnected forest B) → **Connect Sync in A + Cloud Sync in B**.
+- "Keep working if on-prem is down" / "leaked credentials" / "minimise infrastructure" → **PHS**.
+- "Passwords/hashes must never leave on-prem" → **PTA** (flag: on-prem outage = no sign-in; 3+ agents).
+- "Disabled AD account loses access immediately" → **PTA** (+ CAE for existing sessions).
+- "Minimise accounts to manage / gMSA" → Cloud Sync. Connect Sync has persistent connector/service accounts to protect.
+- "Web app + Windows Integrated Auth + SSO, no VPN" → **App Proxy + KCD**. Not Entra Domain Services (that's for apps in Azure).
+- "SMB / RDP / SSH, no VPN" → **Private Access** (App Proxy is web only).
+- "Minimise cost" with P1 already owned → App Proxy over Private Access where it fits.
+- Windows auth over Private Access only works if DC ports (Kerberos 88, LDAP 389…) are also published as app segments.
+- "Require MFA outside the office" → CA with named location (**P1**). "MFA when sign-in is risky" → risk-based CA (**P2**).
+- Security defaults and CA can't coexist.
+- App Proxy pre-auth must be **Entra ID** for CA/MFA to apply; passthrough bypasses it.
+- Connectors are outbound-only: no inbound firewall rules, no DMZ.
+
 #### -Recommend a solution to manage secrets, certificates, and keys
  
 | Option | What it is | When to choose it | Rough cost |
