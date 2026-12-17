@@ -117,6 +117,72 @@
 
 #### -Recommend a data storage solution to balance features, performance, and costs
 
+##### Access tiers (Blob storage)
+| Tier | Storage cost | Access/transaction cost | Min. retention | Latency | Notes |
+|---|---|---|---|---|---|
+| Hot | Highest | Lowest | None | ms | Frequently read/written data |
+| Cool | Lower | Higher | 30 days | ms | Infrequent access, still online |
+| Cold | Lower still | Higher still | 90 days | ms | Rarely accessed but needs instant access |
+| Archive | Lowest | Highest + rehydration | 180 days | Hours (offline) | Rarely accessed, retrieval can wait |
+| Smart | Hot rates for access ops, no retrieval fees | — | — | ms | Auto-tiers between online tiers by access; account-level; zonal redundancy only |
+
+- Account **default tier**: Hot or Cool (Smart on zonal accounts). **Cold and Archive can never be the account default.**
+- Blob tier shown as **"(Inferred)"** = inherits the account default; changing the default changes all inferred blobs.
+- Tier can be set per blob at upload, by **Set Blob Tier**, or by lifecycle rules.
+- Early deletion: deleting or re-tiering before the minimum is charged pro-rata for the remaining days.
+
+##### Archive tier
+- Offline: blob data can't be read or edited; metadata, properties, tags and list still work.
+- **Only LRS, GRS, RA-GRS** accounts support Archive. Not ZRS, GZRS, RA-GZRS.
+- Rehydration methods:
+
+| Method | Result | Use when |
+|---|---|---|
+| Set Blob Tier (Hot/Cool/Cold) | Same blob moves online | You want the original back |
+| Copy Blob to an online tier | New online copy; original stays archived | Must keep archived copy (compliance), or avoid early-deletion charges |
+
+- Priority: **Standard** up to 15 hours; **High** usually < 1 hour for blobs < 10 GB (dearer).
+- Large rehydrations at High priority are expensive — use Standard for planned retrievals.
+
+##### Premium block blob accounts
+- Separate account type (SSD), not a tier. No Cool/Cold/Archive.
+- Highest per-GB storage, lowest transaction cost, consistent low latency.
+- Choose for: high transaction rates, many small objects, low latency (IoT, analytics, AI/ML, interactive apps).
+- Can't convert Standard → Premium in place: create a new account and copy data.
+
+##### Lifecycle management
+- Rules: scope (all blobs or filters: blob prefix `container/path`, blob index tags), blob types (block/append), subtypes (base blobs, versions, snapshots).
+- Actions: tier to Cool / Cold / Archive, delete; actions apply in tier order.
+- Runs roughly once a day; new or changed policies can take up to 24 hours (sometimes longer) to take effect.
+
+| Condition | Clock based on | Best for |
+|---|---|---|
+| Last modified | Last write | Write-once data (logs, snapshots, footage after editing) |
+| Created | Creation time | Fixed retention/deletion periods |
+| Last accessed | Last read or write (needs **access tracking** enabled) | Unpredictable reads; supports **auto-tier back to Hot when accessed** |
+
+- Different actions in one rule can use different conditions (e.g. tier on last accessed, delete on created).
+- Access tracking: last access time updated at most once per 24h per blob.
+- Change feed ≠ access tracking (change feed is a log of create/modify/delete events).
+
+##### Other cost levers
+- Reserved capacity (1 or 3 years) for large, predictable volumes (Hot/Cool/Archive, standard accounts).
+- Redundancy: geo-redundancy roughly doubles storage cost; zonal blocks Archive.
+- Blob inventory + access tracking to find data in the wrong tier.
+- At small volumes, tier savings are tiny — simpler designs (e.g. Cool then delete) may win on admin effort.
+
+##### Exam gotchas
+- "Cheapest, retrieval can wait hours/days" → Archive. "Rarely accessed but needed instantly" → **Cold** (not Archive).
+- "Needed within 1 hour from Archive" → **High** priority. "Must stay archived" → **Copy Blob**, not Set Blob Tier.
+- "High transaction rate / small objects / low latency" → **Premium block blob** account.
+- Lifecycle can't move to Archive on ZRS/GZRS/RA-GZRS → convert redundancy to LRS/GRS/RA-GRS, move to a new account, or accept Cold.
+- Moving frequently read data to Cool/Cold **raises** the bill.
+- Reopened/re-read data must go back to Hot → **Last accessed** + auto-tier to Hot. Last modified leaves it in a cool tier.
+- Delete on **Created**, not Last accessed — reads would keep resetting retention.
+- Tier on **Last modified** not Created when the active/editing period can overrun.
+- Read the numbers: retention periods and deadlines in case studies (e.g. 3 years ≠ 2 years).
+- Lifecycle rules aren't instant (≈ daily). Archive has a 180-day minimum.
+
 #### -Recommend a data solution for protection and durability
 
 ## Design data integration
