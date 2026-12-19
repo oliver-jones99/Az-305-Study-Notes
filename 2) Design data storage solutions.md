@@ -185,6 +185,100 @@
 
 #### -Recommend a data solution for protection and durability
 
+##### Redundancy options (Azure Storage)
+
+| Option | Copies | Protects against | Read secondary without failover? | Rough cost vs LRS |
+|---|---|---|---|---|
+| LRS | 3 copies, one datacentre (sync) | Disk, rack, node failure | — | 1× |
+| ZRS | 3 copies across 3 availability zones (sync) | Datacentre/zone failure — no failover, no data loss | — | ~1.25× |
+| GRS | LRS in primary + LRS in paired region (async) | Region failure | No — needs failover | ~2× |
+| RA-GRS | As GRS | Region failure | Yes (`<account>-secondary` endpoint) | ~2.1× |
+| GZRS | ZRS in primary + LRS in paired region (async) | Zone **and** region failure | No — needs failover | ~2.5× |
+| RA-GZRS | As GZRS | Zone **and** region failure | Yes | ~2.6× |
+
+- Within the primary region, replication is **synchronous**; to the secondary region it's **asynchronous** (RPO typically < 15 min, no SLA on it).
+- **Last Sync Time**: writes before it are guaranteed on the secondary; anything after may be missing.
+- Secondary = the **paired region** (e.g. UK South → UK West); you don't choose it.
+- Not every option is available for every account type (e.g. premium block blob / file shares: LRS or ZRS only).
+- Changing redundancy: LRS ↔ GRS is a simple setting change; LRS/GRS → ZRS/GZRS needs a conversion (customer-initiated or Microsoft-initiated) or a manual migration.
+
+##### Failover
+
+| Type | When | Notes |
+|---|---|---|
+| Customer-managed (unplanned) failover | Primary region down | Secondary becomes primary; **data after Last Sync Time is lost**; account becomes **LRS** afterwards — reconfigure geo-redundancy |
+| Customer-managed planned failover | DR testing / planned move | No data loss; geo-redundancy kept (roles swap) |
+| Microsoft-managed failover | Whole-region disaster | Microsoft's decision — don't design around it |
+
+- Zone failures never need a failover with ZRS/GZRS — the other zones keep serving automatically.
+
+##### Data protection features (Blob)
+
+| Feature | Protects against | Notes |
+|---|---|---|
+| Blob soft delete | Blob deletes (and overwrites when versioning is **off**, via soft-deleted snapshots) | 1–365 days; on by default (7 days) for new accounts |
+| Container soft delete | Container deletes | 1–365 days; on by default (7 days) |
+| Versioning | Overwrites and deletes — previous versions kept automatically | Every write = new version → cost; tidy with lifecycle rules ("delete versions after N days") |
+| Change feed | Nothing directly — ordered log of creates/updates/deletes | Needed for point-in-time restore; audit/event processing |
+| Point-in-time restore | Rolling block blobs in containers back to an earlier time | Needs soft delete + versioning + change feed; restore window < soft delete retention; not for containers deleted outright |
+| Resource lock (CanNotDelete / ReadOnly) | Deleting the **storage account** (management plane) | Doesn't stop data-plane blob deletes; applies even to Owners |
+| Immutable storage (WORM) | Modification/deletion by **anyone**, incl. admins | Time-based retention and/or legal hold |
+| Azure Backup (operational / vaulted blob backup) | Account deletion, longer-term recovery | Covered in backup objectives; vaulted copy survives account deletion |
+
+- Microsoft recommends: **soft delete + container soft delete + versioning + a CanNotDelete lock** as the baseline.
+- **Redundancy is not backup**: deletes and corruption replicate to every copy, including the secondary region.
+
+##### Immutable storage (WORM)
+
+| | Time-based retention | Legal hold |
+|---|---|---|
+| Duration | Fixed period (1 day – 146,000 days) | Until hold is cleared |
+| Use | Regulatory retention (SEC 17a-4(f), FINRA, CFTC) | Litigation / investigation |
+| Can coexist | Yes — both can apply at once | Yes |
+
+| | Unlocked policy | Locked policy |
+|---|---|---|
+| Delete policy | Yes | Never |
+| Shorten | Yes | No |
+| Extend | Yes | Yes (max 5 times) |
+| Compliant for regulators | No — testing only | Yes |
+
+- **Scope**: container-level WORM or **version-level WORM** (needs versioning; protects every version; policy can be at account, container or individual version level).
+- With version-level WORM + versioning, overwrites **succeed** (new current version) but previous versions stay immutable — history can't be destroyed.
+- Can't delete a container/account while it holds blobs under an active locked retention period.
+- Changing access tier (Hot → Cool/Cold/Archive) is allowed under WORM — use lifecycle rules for long retention cost.
+- WORM ignores RBAC — even Owner/Storage Blob Data Owner can't delete.
+
+##### Choosing — keyword → answer
+
+| Requirement | Answer |
+|---|---|
+| Survive datacentre/zone failure, no data loss, cheapest | ZRS |
+| Survive region failure, cheapest | GRS |
+| Read data during a regional outage without failover | RA-GRS / RA-GZRS |
+| Survive zone + region failure, highest durability | GZRS / RA-GZRS |
+| Recover accidentally deleted blob/container | Soft delete / container soft delete |
+| Recover previous content after overwrite | Versioning |
+| Restore a container to how it was at 09:00 | Point-in-time restore |
+| Stop someone deleting the storage account | CanNotDelete lock |
+| Nobody (incl. admins) may modify/delete for N years | Locked time-based retention (WORM) |
+| Keep data during a lawsuit, end date unknown | Legal hold |
+| Ransomware protection for blobs | Versioning + version-level WORM (+ vaulted backup) |
+
+##### Exam gotchas
+- "Datacentre/zone failure, no failover, cheapest" → **ZRS**, not RA-GZRS (failover is only a region-level concept). *(Missed this one.)*
+- GRS/GZRS secondary is **not readable** until failover — "read during outage" needs **RA-**.
+- After an unplanned failover the account is **LRS** — reconfigure geo-redundancy.
+- Missing recent data on the secondary → async replication → check **Last Sync Time**.
+- Redundancy ≠ backup — a deleted container is deleted in the secondary too.
+- Soft delete **does** protect overwrites when versioning is off (soft-deleted snapshots).
+- CanNotDelete lock = management plane only; blobs can still be deleted.
+- **ReadOnly lock on a storage account blocks List Keys** → key/connection-string access breaks.
+- Unlocked WORM isn't compliant; "test first, then enforce" → unlocked then lock.
+- Scope WORM to its own container so it doesn't block deleting other data.
+- Point-in-time restore needs soft delete + versioning + change feed.
+- Versioning adds cost per version — pair with lifecycle rules.
+
 ## Design data integration
 
 #### -Recommend a solution for data integration
