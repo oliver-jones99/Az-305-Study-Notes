@@ -8,6 +8,80 @@
 
 #### -Recommend a solution for storing relational data
 
+##### Relational vs non-relational (when to pick relational)
+- Relational = tables with a fixed schema, SQL queries, joins, constraints, transactions (ACID).
+- Pick relational for **reporting and aggregation across many rows** (e.g. "uptime per server per month"), joins between entities, and strict consistency.
+- Pick non-relational (e.g. Cosmos DB) for **fast key lookups at scale**, flexible JSON schemas and global distribution.
+- The deciding factor is the **query pattern**, not just the shape of the data.
+
+##### The options
+| Option | What it is | Choose when | Not when |
+|---|---|---|---|
+| **Azure SQL Database** | PaaS single database (or elastic pool) on a logical server | New cloud apps, least admin, per-database scaling | Need SQL Agent, cross-database queries, CLR, linked servers, Service Broker |
+| **Azure SQL Managed Instance** | Full SQL Server instance as PaaS, injected into a dedicated VNet subnet | Lift-and-shift needing **instance-level features** with no OS management | Simple apps (cost), many independent DBs with no feature need (use an elastic pool) |
+| **SQL Server on Azure VM** | IaaS: you run SQL Server on Windows/Linux | **OS access** (RDP, agents), a pinned SQL version, unsupported features (e.g. SSRS on the box), full control | You want to avoid patching or backups |
+| **Azure Database for PostgreSQL / MySQL (flexible server)** | Managed open-source engines | App already on PostgreSQL/MySQL | SQL Server compatibility needed |
+
+**Decision flow:** start with SQL Database → instance-level feature needed? → Managed Instance → OS-level requirement? → SQL Server on VM.
+
+##### Azure SQL Database building blocks
+- **Logical server** = management container, not a machine: DNS name (`<name>.database.windows.net`), firewall rules, networking, Entra admin, auditing. Every SQL Database needs one, including serverless.
+- **Single database** vs **elastic pool**: a pool shares compute between many databases whose peaks happen at different times. Databases in a pool still **can't** query each other.
+- **Purchasing models:** DTU (bundled) vs vCore (separate compute and storage; Azure Hybrid Benefit and reservations are vCore only).
+- **Service tiers (vCore):** General Purpose, Business Critical (local SSD, built-in readable replica), Hyperscale (up to 128 TB, fast scale and restore).
+- **SKU names:** `GP_S_Gen5_2` = General Purpose, Serverless, Gen5 hardware, max 2 vCores (no `S` = provisioned).
+
+##### Compute tier: provisioned vs serverless
+| | Provisioned | Serverless |
+|---|---|---|
+| Billing | Per hour, used or not | Per vCore-second used; storage only while paused |
+| Scaling | Fixed vCores | Scales between min and max vCores |
+| Idle | Keeps running | **Auto-pauses** after a set delay (min 1 hour) |
+| Best for | Steady, predictable, latency-sensitive load | Intermittent, unpredictable use; dev/test |
+| Drawbacks | Pay when idle | Resume delay, first connection may fail (error 40613), so apps need retry logic; dearer per second under constant load |
+- Serverless is available in General Purpose and Hyperscale only.
+
+##### Free offer (Azure SQL Database)
+- Per database: 100,000 vCore-seconds of compute, 32 GB data and 32 GB backup storage a month, for the life of the subscription (up to 10 free databases per subscription — check current limits).
+- General Purpose serverless only. When the limit is reached, choose **auto-pause until next month** or **continue with billing**.
+- Region availability can be restricted for some subscription types: the region simply doesn't appear in the location list. Fix with a region-access support request (quotas → SQL Database) or pick another region.
+
+##### Networking and connectivity
+| Connectivity method | Notes |
+|---|---|
+| No access | Default: public endpoint closed until you configure access |
+| Public endpoint | Internet-reachable, filtered by firewall rules |
+| Private endpoint | Private IP in your VNet; disable public access; needs private DNS (`privatelink.database.windows.net`) |
+- **Allow Azure services and resources to access this server** = a 0.0.0.0 rule that allows **any Azure IP, including other customers' tenants**. Avoid it; use private endpoints or specific rules.
+- **Firewall rules:** server-level (portal/CLI/T-SQL in master, applies to all DBs) vs database-level (T-SQL `sp_set_database_firewall_rule` only, travels with the DB).
+- The firewall check happens **before** authentication (error 40615 = IP not allowed).
+- **Connection policy:** Default (Redirect inside Azure, Proxy outside), Proxy (all traffic through the gateway, port 1433), Redirect (direct to the node, lower latency, needs ports 11000–11999 outbound).
+
+##### Authentication
+- **Microsoft Entra-only authentication** disables SQL logins entirely; a SQL admin login still exists in the background but can't be used.
+- Set the Entra admin to a **group**, not one user, to avoid a single point of failure.
+- Apps should use **managed identities**, so there are no stored passwords.
+
+##### SQL Server on a VM essentials
+- Licensing: Express/Developer images are free; pay-as-you-go images include the licence; Azure Hybrid Benefit for existing licences.
+- **SQL IaaS Agent extension** (free): automated patching, automated backup, licence management in the portal.
+- Backup with **Azure Backup for SQL in VM** (log backups as often as every 15 minutes).
+- Cost control: auto-shutdown or a start/stop schedule (deallocate, not OS shutdown); disks still billed.
+- Secure admin access: **Bastion** (no public IP; Standard/Premium for shareable links), **JIT VM access** (Defender for Servers P2), or P2S VPN.
+
+##### Exam gotchas
+- SQL Agent / cross-database queries / CLR / linked servers / Service Broker → **Managed Instance**.
+- OS access, RDP, specific SQL version, unsupported features → **SQL Server on VM**.
+- "Minimise admin effort" with no special features → **SQL Database**.
+- **Many databases with different peak times → elastic pool**, not Managed Instance. MI is chosen for features, not for the number of databases. *(Got this wrong in the exam check.)*
+- Intermittent use / dev/test / minimise idle cost → **serverless**; steady load or can't tolerate delays → **provisioned**.
+- Every Azure SQL Database needs a **logical server**, even serverless; the logical server isn't compute.
+- "Allow Azure services" ≠ secure — it opens the server to all Azure IPs.
+- Database-level firewall rules are **T-SQL only**.
+- No SQL logins allowed at all → **Entra-only authentication**.
+- "RDP without a public IP" → Bastion; "open RDP only on request" → JIT.
+- Azure SQL VM Express limits: 10 GB per database.
+
 #### -Recommend a database service tier and compute tier
 
 #### -Recommend a solution for database scalability
