@@ -88,6 +88,95 @@
 
 #### -Recommend a solution for data protection
 
+##### The three states of data
+
+| State | Example threat | Protection |
+|---|---|---|
+| At rest (files, backups, logs) | Stolen disk or backup | TDE |
+| In transit (network) | Intercepted traffic | TLS (set a minimum of 1.2) |
+| In use (queried, in memory) | A database admin reading sensitive values | Always Encrypted |
+
+##### Which control for which requirement
+
+| Control | What it does | Choose it when | Main limit |
+|---|---|---|---|
+| TDE, service-managed key | Encrypts data files, logs and backups. On by default for new Azure SQL databases | Encrypt at rest with the least effort | Anyone allowed to query sees readable data |
+| TDE, customer-managed key (CMK) | Same encryption, but you own the key in Key Vault or Managed HSM | You must control, rotate or revoke the key | You carry the risk of losing the key |
+| Always Encrypted | The client app encrypts chosen columns; the database never holds the usable key | Admins must not be able to read the data | App must support it; limited searching and filtering |
+| Dynamic data masking | Hides part of a column in query results | Show only the last 4 digits, no app changes | Not encryption; admins see everything |
+| Row-level security (RLS) | Filters which rows each user gets | Each customer or department sees only its own rows | Doesn't hide columns |
+| Auditing | Records who ran what, when and from where | Prove who accessed data | Detects, doesn't prevent |
+| Microsoft Defender for SQL | Threat alerts (e.g. SQL injection) and vulnerability assessment | Detect suspicious activity | Paid; alerts rather than blocks |
+| Data Discovery & Classification | Finds and labels sensitive columns | Find out where personal data is | Labels only, no protection |
+| Ledger | Cryptographic proof that data hasn't been changed | Prove records weren't tampered with | Doesn't hide or encrypt data |
+
+##### TDE: service-managed or customer-managed key
+
+| | Service-managed | Customer-managed |
+|---|---|---|
+| Who looks after the key | Microsoft | You |
+| Rotation | Automatic | You control it (can be automated) |
+| Can you revoke it? | No | Yes, and the database becomes inaccessible |
+| Needs | Nothing | Key Vault with soft delete **and** purge protection, plus a managed identity for the server |
+| Choose when | Least admin effort | Compliance or separation of duties demands it |
+
+- The server's managed identity needs get, wrap key and unwrap key permissions (RBAC role: Key Vault Crypto Service Encryption User).
+- Deleting the key or the identity, or removing its access, makes the databases inaccessible.
+- Keep old key versions: older backups may still need them.
+
+##### Always Encrypted
+
+- **Deterministic:** the same value always encrypts the same way. Allows equality searches and joins, but patterns can be guessed.
+- **Randomised:** more secure, but can't be searched without secure enclaves.
+- **Secure enclaves:** allow richer queries, such as ranges and pattern matching, on encrypted columns.
+- Only works if the database admins can't get to the keys, so keep the database admin and key admin roles separate.
+
+##### Dynamic data masking
+
+- Mask types: default, email, partial (custom string), random number, datetime.
+- Admins always see unmasked data. Other users need the `UNMASK` permission.
+- Can be bypassed by guessing: a `WHERE` filter runs against the real value.
+
+##### Row-level security
+
+- **Filter predicate:** silently hides rows on read. There's no error, so the user isn't told.
+- **Block predicate:** stops writes that break the rule.
+- The rule lives in the database, so every app gets it automatically.
+- Common fit: multi-tenant apps sharing one database.
+
+##### Auditing
+
+| Destination | Choose it when |
+|---|---|
+| Log Analytics | You want to query and alert on the logs |
+| Storage account | Cheap long-term retention, rarely read |
+| Event Hubs | Streaming to a SIEM or third-party tool |
+
+- Turn it on at server level to cover every database on the server, including new ones.
+- For logs nobody can alter: storage with a **locked** time-based immutability policy.
+- SQL writes audit logs as append blobs, so set "Allow protected append writes" to append blobs before locking the policy.
+- Append blobs can't be moved between Hot, Cool, Cold and Archive. Lifecycle rules can still delete them.
+- Logs hold the full query text, so they can contain sensitive data. Control who can read them.
+
+##### Access and network
+
+- **Entra-only authentication:** turns off SQL logins. Gives you MFA, Conditional Access and managed identities.
+- **Least privilege:** give roles inside the database to groups, not individuals.
+- **Private endpoint + public access disabled:** the database is only reachable from your networks.
+- **Firewall rules:** limit which public IPs can connect, if public access stays on.
+
+##### Exam gotchas
+
+- **"Hide data from database admins" → Always Encrypted.** Not TDE, and not masking.
+- **"The application can't be modified" + hide part of a value → dynamic data masking.** Always Encrypted needs app support.
+- **"Each customer sees only their own rows" → row-level security.**
+- **"We must manage or revoke the key" → TDE with a customer-managed key.** If it isn't asked for, service-managed is the least effort.
+- **Customer-managed key → the vault needs soft delete AND purge protection.** Same for storage account CMKs. Not the firewall, a private endpoint or the Premium SKU. *(Got this wrong in the exam check: ask "what if the key is permanently deleted?")*
+- **"Nobody, including admins, can alter the logs" → locked immutability policy.** A resource lock isn't enough, because an admin can remove it.
+- **"Encrypt files and backups at rest" → TDE.**
+- **"Who viewed the record?" → auditing. "Alert on SQL injection" → Defender for SQL. "Block SQL injection" → WAF.**
+- Masking is not encryption, and auditing is not prevention.
+
 ## Design data storage solutions for semi-structured and unstructured data
 
 #### -Recommend a solution for storing semi-structured data
