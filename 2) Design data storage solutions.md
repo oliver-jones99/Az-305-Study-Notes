@@ -84,6 +84,99 @@
 
 #### -Recommend a database service tier and compute tier
 
+##### The three decisions
+1. **Purchasing model:** DTU or vCore
+2. **Service tier:** how the database is built (speed, resilience, maximum size)
+3. **Compute tier (vCore only):** provisioned or serverless
+
+##### DTU vs vCore
+
+| | DTU | vCore |
+|---|---|---|
+| What you buy | Fixed bundle of CPU, memory and IO | vCores and storage chosen separately |
+| Tiers | Basic, Standard, Premium | General Purpose, Business Critical, Hyperscale |
+| Serverless | No | Yes (General Purpose, Hyperscale) |
+| Azure Hybrid Benefit | No | Yes, with limits (see below) |
+| Reservations | No | Yes, provisioned compute |
+| Choose when | Small, simple, predictable monthly cost | Flexibility, licence reuse, larger workloads (Microsoft's recommended model) |
+
+DTU tiers:
+
+| Tier | Max size | Use for |
+|---|---|---|
+| Basic | 2 GB, 5 DTU | Dev/test, very small databases |
+| Standard | 1 TB | General workloads |
+| Premium | 4 TB | High IO, readable copy, In-Memory OLTP |
+
+- You can convert between DTU and vCore while the database is online.
+- SQL Managed Instance is vCore only.
+
+##### vCore service tiers
+
+| | General Purpose | Business Critical | Hyperscale |
+|---|---|---|---|
+| How it's built | One engine, remote storage | Several copies, each with local SSD | Engine separated from storage spread over page servers |
+| Max size | 4 TB | 4 TB | 128 TB |
+| Typical IO latency | 5–10 ms | 1–2 ms | 1–2 ms for frequently used (cached) data |
+| Readable copies | None | 1, included in the price | Up to 4 HA replicas, plus named replicas |
+| In-Memory OLTP | No | Yes | No |
+| Serverless | Yes | **No** | Yes |
+| Hybrid Benefit | Yes (provisioned) | Yes | Not for new databases |
+| Relative cost | Lowest | Roughly 2.5x GP per vCore | Between the two; replicas cost extra |
+| Choose when | Most workloads (default) | Low latency, fast failover, built-in read copy | Very large or fast growing, quick backup/restore and scaling |
+
+All three offer zone redundancy.
+
+##### Provisioned vs serverless
+
+| | Provisioned | Serverless |
+|---|---|---|
+| Billing | Per hour for the vCores configured | Per second for the vCores used |
+| Scaling | Manual | Automatic between min and max vCores |
+| Auto-pause | No | Yes; only storage is billed while paused |
+| Unit price | Lower | Higher per vCore |
+| Hybrid Benefit / reservations | Yes | No |
+| Choose when | Steady or busy workloads | Intermittent, unpredictable, dev/test |
+
+- Auto-pause delay on General Purpose: 15 minutes to 7 days, default 60 minutes, or disabled. On Hyperscale, auto-pause is in preview with a 60-minute minimum.
+- While running, you pay for at least the **minimum** vCores and memory, even when idle.
+- The first connection to a paused database can fail (error 40613) while it resumes: use retry logic.
+- Some features stop a database auto-pausing, e.g. geo-replication and long-term retention.
+
+##### Reading the SKU name
+- `GP_Gen5_2`: General Purpose, provisioned, Gen5 hardware, 2 vCores
+- `GP_S_Gen5_2`: the same, but **S**erverless with a maximum of 2 vCores
+- `BC_Gen5_2`: Business Critical
+- `HS_Gen5_2`: Hyperscale
+
+##### Changing tier
+- Scaling is online. There's a **short connection break** at the switchover, and uncommitted transactions are rolled back, so apps need retry logic.
+- A database **created** in Hyperscale can't move to another tier.
+- A database **migrated** to Hyperscale can go back to General Purpose within 45 days.
+- A database using In-Memory OLTP can't move down to General Purpose or Standard.
+
+##### Elastic pools
+- Many databases share one pool of DTUs or vCores.
+- Best for lots of databases with **different, unpredictable peaks**. Not for one large or constantly busy database.
+
+##### Decision order
+1. Bigger than 4 TB or growing fast? **Hyperscale**
+2. Very low latency, or a readable copy included? **Business Critical**
+3. Quiet for long periods and a wake-up delay is fine? **General Purpose serverless**
+4. Otherwise: **General Purpose provisioned**
+
+##### Exam gotchas
+- Low latency + built-in readable copy → **Business Critical**
+- Tens of TB as a single database → **Hyperscale**
+- Reuse SQL Server licences → **vCore**, provisioned (not DTU, not serverless)
+- Intermittent use, lowest cost → **serverless**
+- Steady, busy all day → **provisioned** (serverless costs more per vCore)
+- No delay allowed on first connection → provisioned, or turn auto-pause off
+- Error on first connection after idle, lowest-cost fix → **retry logic**, not a bigger tier
+- Serverless isn't available on Business Critical or in the DTU model
+- Reports only use the readable copy if the connection string has `ApplicationIntent=ReadOnly`
+- Many databases with varied peaks → **elastic pool**
+
 #### -Recommend a solution for database scalability
 
 #### -Recommend a solution for data protection
