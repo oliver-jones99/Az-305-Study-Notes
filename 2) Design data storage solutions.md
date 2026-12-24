@@ -274,6 +274,112 @@ All three offer zone redundancy.
 
 #### -Recommend a solution for storing semi-structured data
 
+##### What is semi-structured data?
+
+- Data with some structure (usually JSON) but no fixed schema: each item can have different fields.
+- In a relational table, varying fields mean lots of NULL columns and a schema change for every new field.
+- Clues in a question: "schema varies", "fields change often", "JSON documents", "key-value".
+
+##### Choosing a service
+
+| Option | Choose it when | Watch out for |
+|---|---|---|
+| Cosmos DB for NoSQL | New app, flexible JSON, low latency, global scale | Poor partition key = high cost |
+| Cosmos DB for MongoDB (RU) | Moving a MongoDB app with few code changes; RU-based scaling | Check supported MongoDB features |
+| Azure DocumentDB (MongoDB compatible) | MongoDB app that suits vCore-based sizing | Formerly Cosmos DB for MongoDB (vCore), renamed Nov 2025; the exam may use either name |
+| Cosmos DB for Apache Cassandra | Existing Cassandra app | Only when Cassandra is named |
+| Cosmos DB for Apache Gremlin | Graph data (relationships between things) | Only when graph is needed |
+| Cosmos DB for Table | Table storage app needing global reach or guaranteed latency | Dearer than Table storage |
+| Azure Table storage | Simple key-value lookups at the lowest cost | Basic queries; no global distribution or latency guarantee |
+| JSON in Azure SQL | Mostly relational data with a few flexible fields | Not built for huge, global scale |
+
+- Table storage finds items by `PartitionKey` + `RowKey`.
+
+##### Partition keys
+
+- The partition key decides how Cosmos DB groups and spreads data.
+- A good key has:
+  1. High cardinality (many different values)
+  2. Even spread of data and requests
+  3. A place in most queries' filters
+- Hard to change later: plan on copying the data to a new container.
+- One item per partition key value is fine. There is no limit on the number of logical partitions.
+
+| | Logical partition | Physical partition |
+|---|---|---|
+| What it is | All items sharing one key value | Actual storage and compute holding many logical partitions |
+| Managed by | You (through the key) | Cosmos DB |
+| Limits | 20 GB; 10,000 RU/s | About 50 GB; 10,000 RU/s |
+
+- **Single-partition query:** filters on the partition key and goes to one place. Cheap at scale.
+- **Cross-partition query:** doesn't filter on the key and fans out to every physical partition. Dearer as data grows.
+- **Hot partition:** one key value gets most of the traffic, causing 429 errors while others sit idle.
+- A bad key looks fine in testing, because a small container has only one physical partition.
+
+| Good keys | Poor keys |
+|---|---|
+| `customerId`, `userId`, `deviceId` | `status`, `country`, `os`, a date |
+
+##### Request units (RUs)
+
+- The currency for all work: CPU, memory and I/O.
+- Reading one 1 KB item by ID and partition key costs about 1 RU. Writes and queries cost more.
+- Going over the provisioned RU/s returns **429** (too many requests).
+
+##### Throughput modes
+
+| Mode | Billing | Choose it when | Limits |
+|---|---|---|---|
+| Manual provisioned | Fixed RU/s, billed hourly whether used or not | Steady, predictable traffic | Spikes over the limit get 429s |
+| Autoscale | Scales between 10% and 100% of a maximum | Variable or spiky traffic | 1.5x the manual rate per RU/s (single write region) |
+| Serverless | Pay per RU used, no minimum | Light traffic with long idle gaps, dev/test | **One region only** |
+
+- Free tier: first 1,000 RU/s and 25 GB free, one account per subscription. Must be chosen when the account is created. Not available with serverless.
+- Provisioned throughput is charged in **every** region: RU/s x number of regions.
+
+##### Consistency levels (strongest to weakest)
+
+| Level | Guarantee | Choose it when |
+|---|---|---|
+| Strong | Always the latest write | Stale reads are never acceptable |
+| Bounded staleness | Behind by no more than a set time or number of writes | "No more than X minutes behind" |
+| Session (default) | You always see your own writes | User-facing apps |
+| Consistent prefix | May be behind, but never out of order | Order matters, freshness doesn't |
+| Eventual | Catches up in the end, any order | Lowest latency and cost, e.g. like counts |
+
+- Strong and bounded staleness reads cost about 2x the RUs of the others.
+- Strong works with multiple **read** regions, but writes are slower because every region must confirm.
+- Strong isn't supported with multiple **write** regions.
+- For multi-region accounts, the bounded staleness minimum is 300 seconds or 100,000 writes.
+- Set at account level; individual reads can be relaxed to a weaker level.
+
+##### Global distribution
+
+- Regions can be added or removed at any time on provisioned accounts.
+- Single write region + read regions: simpler and cheaper, with local reads.
+- Multiple write regions: local writes and higher write availability, but you must handle conflicts and it costs more.
+- Check data residency before adding a region.
+
+##### Exam gotchas
+
+- **Serverless = one region.** Look for a second region in the requirements before choosing it, even if traffic is spiky and cost matters. *(Got this wrong in the exam check.)*
+- **Strong + multi-region reads = allowed. Strong + multi-region writes = not allowed.** *(Mixed these up in the session.)*
+- "Minimise cost" only applies among options that meet **every** requirement. Rule options out first, then compare cost.
+- Categories like OS or status feel tidy but make poor partition keys. *(Picked OS first.)*
+
+| Keyword | Answer |
+|---|---|
+| Move MongoDB with minimal code change | Cosmos DB for MongoDB / Azure DocumentDB |
+| Simple key-value, lowest cost | Table storage |
+| Table storage app needs global reach | Cosmos DB for Table |
+| Relationships, social network, graph | Cosmos DB for Gremlin |
+| See own updates immediately | Session |
+| At most X minutes behind | Bounded staleness |
+| Unpredictable spikes + multiple regions | Autoscale |
+| Occasional use, dev/test, one region | Serverless |
+| 429s on one partition, others idle | Hot partition: choose a better key |
+| High RU cost, queries don't filter on the key | Cross-partition queries |
+
 #### -Recommend a solution for storing unstructured data
 
 ##### Options at a glance
